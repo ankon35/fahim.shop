@@ -67,8 +67,11 @@ const SalesEntry = () => {
   const availableBrands = useMemo(() => {
     if (filterCategory === 'All') return brands;
     const s = new Set<string>();
+    const selCatLower = filterCategory.trim().toLowerCase();
     products.forEach(p => {
-      if (p.category === filterCategory) s.add(p.brand);
+      if ((p.category || '').trim().toLowerCase() === selCatLower) {
+        if (p.brand) s.add(p.brand.trim());
+      }
     });
     return Array.from(s).sort();
   }, [filterCategory, products, brands]);
@@ -77,16 +80,21 @@ const SalesEntry = () => {
   const availableHistoryBrands = useMemo(() => {
     if (historyCategory === 'All') return brands;
     const s = new Set<string>();
+    const selCatLower = historyCategory.trim().toLowerCase();
     products.forEach(p => {
-      if (p.category === historyCategory) s.add(p.brand);
+      if ((p.category || '').trim().toLowerCase() === selCatLower) {
+        if (p.brand) s.add(p.brand.trim());
+      }
     });
     return Array.from(s).sort();
   }, [historyCategory, products, brands]);
 
   const filteredProducts = useMemo(() => {
+    const selCatLower = filterCategory.trim().toLowerCase();
+    const selBrandLower = filterBrand.trim().toLowerCase();
     return products.filter(p => {
-      const catMatch = filterCategory === 'All' || p.category === filterCategory;
-      const brandMatch = filterBrand === 'All' || p.brand === filterBrand;
+      const catMatch = selCatLower === 'all' || (p.category || '').trim().toLowerCase() === selCatLower;
+      const brandMatch = selBrandLower === 'all' || (p.brand || '').trim().toLowerCase() === selBrandLower;
       return catMatch && brandMatch;
     });
   }, [products, filterCategory, filterBrand]);

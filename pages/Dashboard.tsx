@@ -1,67 +1,43 @@
 import React, { useState, useMemo } from 'react';
 import { useData } from '../context/DataContext';
 import StatCard from '../components/StatCard';
-import { DollarSign, TrendingUp, CreditCard, Calendar, Package, ShoppingBag } from 'lucide-react';
+import { DollarSign, TrendingUp, CreditCard, Calendar, Package, ShoppingBag, BarChart3, List } from 'lucide-react';
 import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
 } from 'recharts';
 
-// Fallback color generator for dynamic brands
-const stringToColor = (str: string) => {
-    let hash = 0;
-    for (let i = 0; i < str.length; i++) {
-        hash = str.charCodeAt(i) + ((hash << 5) - hash);
-    }
-    let color = '#';
-    for (let i = 0; i < 3; i++) {
-        const value = (hash >> (i * 8)) & 0xFF;
-        color += ('00' + value.toString(16)).substr(-2);
-    }
-    return color;
-}
-
-const BRAND_COLORS: Record<string, string> = {
-  Samsung: '#3B82F6', // Blue
-  Apple: '#1F2937',   // Gray 900
-  Realme: '#F59E0B',  // Amber
-  Oppo: '#10B981',    // Emerald
-  Xiaomi: '#F97316',  // Orange
-  Nokia: '#1E40AF',   // Dark Blue
-  Symphony: '#EF4444',// Red
-  Sony: '#000000',    // Black
-  OnePlus: '#DC2626', // Red 600
-  Anker: '#0EA5E9',   // Sky Blue
-  Joyroom: '#8B5CF6', // Violet
-  Boat: '#EC4899',    // Pink
-  Haylou: '#84CC16',  // Lime
-  Remax: '#A855F7',   // Purple
-  UiiSii: '#6366F1'   // Indigo
-};
-
-const CustomTooltip = ({ active, payload, label }: any) => {
+const StockTooltip = ({ active, payload }: any) => {
   if (active && payload && payload.length) {
+    const data = payload[0].payload;
     return (
-      <div className="bg-white p-3 border border-gray-100 shadow-lg rounded-lg z-50">
-        <p className="font-bold text-gray-800 mb-2">{label}</p>
-        <div className="space-y-1">
-          {payload.map((entry: any) => (
-            entry.value > 0 && (
-              <div key={entry.name} className="flex items-center gap-2 text-sm">
-                <div 
-                  className="w-2 h-2 rounded-full" 
-                  style={{ backgroundColor: entry.color }}
-                />
-                <span className="text-gray-600">{entry.name}:</span>
-                <span className="font-medium text-gray-900">{entry.value} units</span>
-              </div>
-            )
-          ))}
-          <div className="pt-2 mt-2 border-t border-gray-100 flex justify-between gap-4">
-             <span className="text-sm font-medium text-gray-600">Total:</span>
-             <span className="text-sm font-bold text-gray-900">
-               {payload.reduce((acc: number, curr: any) => acc + (curr.value || 0), 0)} units
-             </span>
+      <div className="bg-white p-3.5 border border-gray-100 shadow-xl rounded-xl text-sm max-w-xs z-50">
+        <div className="font-bold text-gray-900 border-b border-gray-100 pb-1.5 mb-2 flex items-center justify-between gap-2">
+          <span>{data.name}</span>
+          <span className="text-xs font-normal text-blue-600 bg-blue-50 px-2 py-0.5 rounded">
+            {data.productCount} models
+          </span>
+        </div>
+        <div className="space-y-1.5">
+          <div className="flex justify-between items-center text-xs">
+            <span className="text-gray-500">In Stock:</span>
+            <span className="font-bold text-blue-600 text-sm">{data.totalUnits} units</span>
           </div>
+          <div className="flex justify-between items-center text-xs">
+            <span className="text-gray-500">Total Value:</span>
+            <span className="font-semibold text-gray-800">৳{data.totalValue.toLocaleString()}</span>
+          </div>
+          {data.topBrands && data.topBrands.length > 0 && (
+            <div className="pt-2 border-t border-gray-100">
+              <span className="text-[11px] font-medium text-gray-400 block mb-1">Top Brands:</span>
+              <div className="flex flex-wrap gap-1">
+                {data.topBrands.map((b: any) => (
+                  <span key={b.name} className="text-[10px] bg-gray-100 text-gray-700 px-1.5 py-0.5 rounded">
+                    {b.name} ({b.qty})
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -80,6 +56,7 @@ const Dashboard = () => {
   
   // 1. Initialize with current date
   const [selectedDate, setSelectedDate] = useState(getTodayString);
+  const [stockViewMode, setStockViewMode] = useState<'chart' | 'table'>('chart');
 
   // Filter Sales based on selection
   const dateSales = useMemo(() => {
@@ -112,7 +89,6 @@ const Dashboard = () => {
       return stats;
   }, [dateSales]);
 
-
   // 1. Generate Daily Sales Breakdown (List of sold items)
   const soldItemsBreakdown = useMemo(() => {
       const itemsMap: Record<string, { name: string, brand: string, category: string, qty: number }> = {};
@@ -137,35 +113,64 @@ const Dashboard = () => {
       return Object.values(itemsMap).sort((a, b) => b.qty - a.qty);
   }, [dateSales]);
 
-  // 2. Generate Category Stock Data (Inventory) - Remains Global
-  const { categoryStockData, activeBrands } = useMemo(() => {
-    const catMap: Record<string, Record<string, number>> = {};
-    const brandSet = new Set<string>();
+  // 2. Generate Category Stock Data (Clean Aggregation per Category)
+  const { categoryStockData, totalInventoryUnits, totalInventoryValue } = useMemo(() => {
+    const map = new Map<string, {
+      name: string;
+      totalUnits: number;
+      productCount: number;
+      totalValue: number;
+      brands: Record<string, number>;
+    }>();
 
-    products.forEach(product => {
-        const cat = product.category || 'Uncategorized';
-        const brand = product.brand || 'Unknown';
+    let totalUnits = 0;
+    let totalValue = 0;
 
-        if (!catMap[cat]) catMap[cat] = {};
-        if (!catMap[cat][brand]) catMap[cat][brand] = 0;
-        
-        catMap[cat][brand] += product.quantity;
-        brandSet.add(brand);
+    products.forEach(p => {
+      const cat = (p.category || 'Uncategorized').trim() || 'Uncategorized';
+      const brand = (p.brand || 'Unknown').trim() || 'Unknown';
+      const qty = Number(p.quantity) || 0;
+      const price = Number(p.price) || 0;
+
+      totalUnits += qty;
+      totalValue += (price * qty);
+
+      const existing = map.get(cat) || {
+        name: cat,
+        totalUnits: 0,
+        productCount: 0,
+        totalValue: 0,
+        brands: {}
+      };
+
+      existing.totalUnits += qty;
+      existing.productCount += 1;
+      existing.totalValue += (price * qty);
+      existing.brands[brand] = (existing.brands[brand] || 0) + qty;
+      map.set(cat, existing);
     });
 
-    const data = Object.keys(catMap).map(catName => {
+    const data = Array.from(map.values())
+      .map(c => {
+        const sortedBrands = Object.entries(c.brands)
+          .map(([b, q]) => ({ name: b, qty: q }))
+          .sort((a, b) => b.qty - a.qty);
         return {
-            name: catName,
-            ...catMap[catName]
+          name: c.name,
+          totalUnits: c.totalUnits,
+          productCount: c.productCount,
+          totalValue: c.totalValue,
+          topBrands: sortedBrands.slice(0, 4)
         };
-    });
+      })
+      .sort((a, b) => b.totalUnits - a.totalUnits);
 
     return { 
-        categoryStockData: data, 
-        activeBrands: Array.from(brandSet).sort() 
+      categoryStockData: data,
+      totalInventoryUnits: totalUnits,
+      totalInventoryValue: totalValue
     };
   }, [products]);
-
 
   // Helper to safely format currency
   const formatCurrency = (val?: number) => val ? `৳${val.toLocaleString()}` : '৳0';
@@ -234,13 +239,18 @@ const Dashboard = () => {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         
         {/* Left: Daily Sales Breakdown (Items List) */}
-        <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 flex flex-col h-[400px]">
-          <h3 className="text-lg font-semibold text-gray-800 mb-4 flex items-center gap-2">
-            <DollarSign size={18} className="text-blue-600" />
-            Daily Sales Breakdown
-          </h3>
+        <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 flex flex-col h-[440px] overflow-hidden">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg font-semibold text-gray-800 flex items-center gap-2">
+              <DollarSign size={18} className="text-blue-600" />
+              Daily Sales Breakdown
+            </h3>
+            <span className="text-xs font-medium text-gray-500 bg-gray-100 px-2.5 py-1 rounded-full">
+              {soldItemsBreakdown.length} items sold
+            </span>
+          </div>
           
-          <div className="flex-1 overflow-y-auto pr-2 scrollbar-thin scrollbar-thumb-gray-200">
+          <div className="flex-1 overflow-y-auto pr-1">
             {soldItemsBreakdown.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-gray-400">
                 <ShoppingBag size={32} className="mb-2 opacity-50" />
@@ -275,39 +285,121 @@ const Dashboard = () => {
           </div>
         </div>
 
-        {/* Right: Bar Chart - Category Stock Breakdown */}
-        <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 h-[400px] flex flex-col">
-          <h3 className="text-lg font-semibold text-gray-800 mb-4 flex items-center gap-2">
-            <Package size={18} className="text-green-600" />
-            Current Stock Level (Category)
-          </h3>
-          <div className="flex-1 w-full min-h-0">
+        {/* Right: Category Stock Breakdown */}
+        <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 h-[440px] flex flex-col overflow-hidden">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h3 className="text-lg font-semibold text-gray-800 flex items-center gap-2">
+                <Package size={18} className="text-emerald-600" />
+                Current Stock Level (Category)
+              </h3>
+              <p className="text-xs text-gray-500 mt-0.5">
+                {categoryStockData.length} categories • {totalInventoryUnits.toLocaleString()} total units in stock
+              </p>
+            </div>
+            
+            {/* View Mode Toggle */}
+            <div className="flex items-center bg-gray-100 p-1 rounded-lg border border-gray-200">
+              <button
+                type="button"
+                onClick={() => setStockViewMode('chart')}
+                className={`p-1.5 rounded-md transition-all ${
+                  stockViewMode === 'chart'
+                    ? 'bg-white text-blue-600 shadow-sm'
+                    : 'text-gray-500 hover:text-gray-700'
+                }`}
+                title="Bar Chart View"
+              >
+                <BarChart3 size={16} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setStockViewMode('table')}
+                className={`p-1.5 rounded-md transition-all ${
+                  stockViewMode === 'table'
+                    ? 'bg-white text-blue-600 shadow-sm'
+                    : 'text-gray-500 hover:text-gray-700'
+                }`}
+                title="Table View"
+              >
+                <List size={16} />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 w-full min-h-0 relative">
             {categoryStockData.length === 0 ? (
                <div className="h-full flex items-center justify-center text-gray-400">
                  No inventory data available
                </div>
-            ) : (
+            ) : stockViewMode === 'chart' ? (
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={categoryStockData}>
+                <BarChart 
+                  data={categoryStockData} 
+                  margin={{ top: 15, right: 10, left: -20, bottom: 50 }}
+                >
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f0" />
-                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#9CA3AF', fontSize: 11}} dy={10} interval={0} />
-                  <YAxis axisLine={false} tickLine={false} tick={{fill: '#9CA3AF'}} />
-                  <Tooltip content={<CustomTooltip />} cursor={{fill: 'transparent'}} />
-                  <Legend iconType="circle" wrapperStyle={{ paddingTop: '20px' }}/>
-                  {activeBrands.map(brand => (
-                    <Bar 
-                      key={brand} 
-                      dataKey={brand} 
-                      stackId="a" 
-                      fill={BRAND_COLORS[brand] || stringToColor(brand)} 
-                      radius={[0, 0, 0, 0]}
-                    />
-                  ))}
+                  <XAxis 
+                    dataKey="name" 
+                    axisLine={false} 
+                    tickLine={false} 
+                    tick={{ fill: '#64748B', fontSize: 11 }}
+                    interval={0}
+                    angle={-32}
+                    textAnchor="end"
+                    dy={5}
+                  />
+                  <YAxis 
+                    axisLine={false} 
+                    tickLine={false} 
+                    tick={{ fill: '#94A3B8', fontSize: 11 }} 
+                  />
+                  <Tooltip content={<StockTooltip />} cursor={{ fill: 'rgba(59, 130, 246, 0.05)' }} />
+                  <Bar 
+                    dataKey="totalUnits" 
+                    fill="#3B82F6" 
+                    radius={[6, 6, 0, 0]}
+                    name="In Stock Units"
+                  />
                 </BarChart>
               </ResponsiveContainer>
+            ) : (
+              <div className="h-full overflow-y-auto pr-1">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-gray-50 text-gray-500 font-medium sticky top-0 z-10">
+                    <tr>
+                      <th className="px-3 py-2 bg-gray-50 rounded-tl-lg">Category</th>
+                      <th className="px-3 py-2 bg-gray-50 text-center">Models</th>
+                      <th className="px-3 py-2 bg-gray-50 text-right">In Stock Units</th>
+                      <th className="px-3 py-2 bg-gray-50 text-right rounded-tr-lg">Total Value</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {categoryStockData.map((cat, idx) => (
+                      <tr key={idx} className="hover:bg-gray-50 transition-colors">
+                        <td className="px-3 py-2.5 font-medium text-gray-800">
+                          {cat.name}
+                        </td>
+                        <td className="px-3 py-2.5 text-center text-gray-600">
+                          <span className="bg-gray-100 text-gray-700 px-2 py-0.5 rounded text-xs">
+                            {cat.productCount}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-bold text-blue-600">
+                          {cat.totalUnits.toLocaleString()}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-medium text-gray-800">
+                          ৳{cat.totalValue.toLocaleString()}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         </div>
+
       </div>
     </div>
   );

@@ -1,6 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useData } from '../context/DataContext';
 import { Product } from '../types';
+import Pagination from '../components/Pagination';
 import { Plus, Search, Filter, Tag, DollarSign, Box, Layers, Smartphone, ChevronDown, Trash2, CheckCircle, AlertTriangle } from 'lucide-react';
 
 // Custom Dropdown Component with Delete capability
@@ -219,15 +220,19 @@ const Products = () => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (formData.modelName && formData.price !== undefined && formData.category && formData.brand) {
+    const cat = (formData.category || '').trim();
+    const br = (formData.brand || '').trim();
+    const mod = (formData.modelName || '').trim();
+
+    if (mod && formData.price !== undefined && cat && br) {
       if (editingId) {
           const updatedProduct: Product = {
             id: editingId,
-            category: formData.category,
-            brand: formData.brand,
-            modelName: formData.modelName,
-            price: formData.price,
-            quantity: formData.quantity || 0,
+            category: cat,
+            brand: br,
+            modelName: mod,
+            price: Number(formData.price) || 0,
+            quantity: Number(formData.quantity) || 0,
             description: ''
           };
           updateProduct(updatedProduct);
@@ -235,26 +240,57 @@ const Products = () => {
       } else {
           const product: Product = {
             id: Date.now().toString(),
-            category: formData.category,
-            brand: formData.brand,
-            modelName: formData.modelName,
-            price: formData.price,
-            quantity: formData.quantity || 0,
+            category: cat,
+            brand: br,
+            modelName: mod,
+            price: Number(formData.price) || 0,
+            quantity: Number(formData.quantity) || 0,
             description: ''
           };
           addProduct(product);
-          showToast('Product added successfully!');
+          showToast(`Product added successfully under "${cat}"!`);
       }
       setIsModalOpen(false);
     }
   };
 
-  const filteredProducts = products.filter(product => {
-    const matchesSearch = product.modelName.toLowerCase().includes(searchTerm.toLowerCase()) || 
-                          product.brand.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesCategory = selectedCategory === 'All' || product.category === selectedCategory;
-    return matchesSearch && matchesCategory;
-  });
+  const filteredProducts = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    const selCat = selectedCategory.trim().toLowerCase();
+
+    return products.filter(product => {
+      const pCat = (product.category || '').trim().toLowerCase();
+      const pBrand = (product.brand || '').trim().toLowerCase();
+      const pModel = (product.modelName || '').trim().toLowerCase();
+
+      const matchesSearch = !term || pModel.includes(term) || pBrand.includes(term) || pCat.includes(term);
+      const matchesCategory = selCat === 'all' || pCat === selCat;
+
+      return matchesSearch && matchesCategory;
+    });
+  }, [products, searchTerm, selectedCategory]);
+
+  // Pagination State
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(12);
+
+  // Reset page when search or category filter changes
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, selectedCategory]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / itemsPerPage));
+
+  // Products slice for the current page
+  const paginatedProducts = useMemo(() => {
+    const startIndex = (currentPage - 1) * itemsPerPage;
+    return filteredProducts.slice(startIndex, startIndex + itemsPerPage);
+  }, [filteredProducts, currentPage, itemsPerPage]);
+
+  const handlePageChange = (page: number) => {
+    setCurrentPage(page);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   return (
     <div className="space-y-6 relative">
@@ -284,25 +320,25 @@ const Products = () => {
       </div>
 
       {/* Controls */}
-      <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-col md:flex-row gap-4">
-        <div className="relative flex-1">
+      <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-col md:flex-row gap-4 items-center">
+        <div className="relative flex-1 w-full">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" size={20} />
           <input 
             type="text" 
-            placeholder="Search by product name or brand..." 
+            placeholder="Search by product name, brand, or category..." 
             className="w-full pl-10 pr-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-gray-900 placeholder-gray-500"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
         </div>
-        <div className="flex items-center gap-2 md:w-64">
-          <Filter size={20} className="text-gray-500" />
+        <div className="flex items-center gap-2 w-full md:w-72">
+          <Filter size={20} className="text-gray-500 shrink-0" />
           <select 
-            className="w-full border border-gray-200 rounded-lg p-2 focus:outline-none focus:border-blue-500 bg-white text-gray-900"
+            className="w-full border border-gray-200 rounded-lg p-2 focus:outline-none focus:border-blue-500 bg-white text-gray-900 font-medium"
             value={selectedCategory}
             onChange={(e) => setSelectedCategory(e.target.value)}
           >
-            <option value="All">All Categories</option>
+            <option value="All">All Categories ({categories.length})</option>
             {categories.map(cat => (
               <option key={cat} value={cat}>{cat}</option>
             ))}
@@ -312,11 +348,11 @@ const Products = () => {
 
       {/* Product Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {filteredProducts.map(product => (
-          <div key={product.id} className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden hover:shadow-md transition-shadow group">
+        {paginatedProducts.map(product => (
+          <div key={product.id} className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden hover:shadow-md transition-shadow group flex flex-col">
             <div className="h-32 bg-gray-50 flex items-center justify-center border-b border-gray-100 relative group-hover:bg-blue-50/50 transition-colors">
               {/* Centered Brand Name */}
-              <h2 className="text-2xl font-black text-gray-300 group-hover:text-blue-600 transition-colors uppercase tracking-wide select-none">
+              <h2 className="text-2xl font-black text-gray-300 group-hover:text-blue-600 transition-colors uppercase tracking-wide select-none px-4 text-center truncate">
                 {product.brand}
               </h2>
               
@@ -333,14 +369,16 @@ const Products = () => {
               </button>
             </div>
             
-            <div className="p-5">
-              <div className="flex justify-between items-start mb-2">
-                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-600">
-                  {product.category}
-                </span>
-                <span className="font-bold text-gray-900">৳{product.price}</span>
+            <div className="p-5 flex-1 flex flex-col justify-between">
+              <div>
+                <div className="flex justify-between items-start mb-2">
+                  <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-600">
+                    {product.category}
+                  </span>
+                  <span className="font-bold text-gray-900">৳{product.price.toLocaleString()}</span>
+                </div>
+                <h3 className="font-bold text-gray-800 text-lg mb-1">{product.modelName}</h3>
               </div>
-              <h3 className="font-bold text-gray-800 text-lg mb-1">{product.modelName}</h3>
               
               <div className="flex items-center justify-between pt-4 mt-4 border-t border-gray-100">
                 <span className="text-sm text-gray-600">Stock: <span className="font-medium text-gray-900">{product.quantity}</span></span>
@@ -355,6 +393,25 @@ const Products = () => {
           </div>
         ))}
       </div>
+
+      {/* Pagination component with page numbers 1, 2, 3... */}
+      {filteredProducts.length > 0 && (
+        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-2">
+          <Pagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            totalItems={filteredProducts.length}
+            itemsPerPage={itemsPerPage}
+            onPageChange={handlePageChange}
+            onItemsPerPageChange={(size) => {
+              setItemsPerPage(size);
+              setCurrentPage(1);
+            }}
+            pageSizeOptions={[12, 24, 48, 96]}
+            itemLabel="products"
+          />
+        </div>
+      )}
 
       {filteredProducts.length === 0 && (
         <div className="text-center py-12 text-gray-500 bg-white rounded-xl border border-dashed border-gray-300">

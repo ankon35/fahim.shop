@@ -55,86 +55,125 @@ export const DataProvider = ({ children }: { children?: React.ReactNode }) => {
   const fetchData = async () => {
     setIsLoading(true);
     
-    // 1. Fetch Products
-    const { data: prodData } = await supabase
-      .from('products')
-      .select('*')
-      .order('category', { ascending: true });
-    
-    if (prodData) {
-        // Map snake_case to camelCase
-        const mappedProducts: Product[] = prodData.map((p: any) => ({
-            id: p.id,
-            category: p.category,
-            brand: p.brand,
-            modelName: p.model_name,
-            price: p.price,
-            quantity: p.quantity,
-            description: p.description
-        }));
-        setProducts(mappedProducts);
+    try {
+      // 1. Fetch Products in chunks of 1000 to overcome PostgREST default limit
+      let allProdData: any[] = [];
+      let prodFrom = 0;
+      const batchSize = 1000;
+      let hasMoreProds = true;
 
-        // Extract Lists
-        const cats = new Set<string>();
-        const brs = new Set<string>();
-        const mods = new Set<string>();
-        mappedProducts.forEach(p => {
-            cats.add(p.category);
-            brs.add(p.brand);
-            mods.add(p.modelName);
-        });
-        setCategories(Array.from(cats));
-        setBrands(Array.from(brs));
-        setModels(Array.from(mods));
+      while (hasMoreProds) {
+        const { data, error } = await supabase
+          .from('products')
+          .select('*')
+          .order('category', { ascending: true })
+          .range(prodFrom, prodFrom + batchSize - 1);
+
+        if (error || !data || data.length === 0) {
+          break;
+        }
+        allProdData = allProdData.concat(data);
+        if (data.length < batchSize) {
+          hasMoreProds = false;
+        } else {
+          prodFrom += batchSize;
+        }
+      }
+      
+      if (allProdData.length > 0) {
+          // Map snake_case to camelCase and trim strings for consistency
+          const mappedProducts: Product[] = allProdData.map((p: any) => ({
+              id: p.id,
+              category: (p.category || '').trim(),
+              brand: (p.brand || '').trim(),
+              modelName: (p.model_name || '').trim(),
+              price: Number(p.price) || 0,
+              quantity: Number(p.quantity) || 0,
+              description: p.description || ''
+          }));
+          setProducts(mappedProducts);
+
+          // Extract Lists
+          const cats = new Set<string>();
+          const brs = new Set<string>();
+          const mods = new Set<string>();
+          mappedProducts.forEach(p => {
+              if (p.category) cats.add(p.category);
+              if (p.brand) brs.add(p.brand);
+              if (p.modelName) mods.add(p.modelName);
+          });
+          setCategories(Array.from(cats).sort((a, b) => a.localeCompare(b)));
+          setBrands(Array.from(brs).sort((a, b) => a.localeCompare(b)));
+          setModels(Array.from(mods).sort((a, b) => a.localeCompare(b)));
+      }
+
+      // 2. Fetch Sales History with batching
+      let allSaleData: any[] = [];
+      let saleFrom = 0;
+      let hasMoreSales = true;
+
+      while (hasMoreSales) {
+        const { data, error } = await supabase
+          .from('sales')
+          .select(`
+              *,
+              sale_items (*)
+          `)
+          .order('timestamp', { ascending: false })
+          .range(saleFrom, saleFrom + batchSize - 1);
+
+        if (error || !data || data.length === 0) {
+          break;
+        }
+        allSaleData = allSaleData.concat(data);
+        if (data.length < batchSize) {
+          hasMoreSales = false;
+        } else {
+          saleFrom += batchSize;
+        }
+      }
+
+      if (allSaleData.length > 0) {
+          const mappedSales: SaleRecord[] = allSaleData.map((s: any) => ({
+              id: s.id,
+              customerName: s.customer_name,
+              customerPhone: s.customer_phone,
+              date: s.date,
+              totalAmount: s.total_amount,
+              paidAmount: s.paid_amount,
+              dueAmount: s.due_amount,
+              commitmentDate: s.commitment_date,
+              timestamp: s.timestamp,
+              items: (s.sale_items || []).map((i: any) => ({
+                  productId: i.product_id,
+                  productName: i.product_name,
+                  category: (i.category || '').trim(),
+                  brand: (i.brand || '').trim(),
+                  quantity: i.quantity,
+                  unitPrice: i.unit_price,
+                  buyingPrice: i.buying_price,
+                  total: i.total
+              }))
+          }));
+
+          setAllSales(mappedSales);
+          
+          // Filter for Recent (Current Month)
+          const now = new Date();
+          const currentMonthSales = mappedSales.filter(sale => {
+              const saleDate = new Date(sale.date);
+              return saleDate.getMonth() === now.getMonth() && saleDate.getFullYear() === now.getFullYear();
+          });
+          setRecentSales(currentMonthSales);
+
+          // Process Dashboard Stats
+          processDashboardStats(mappedSales);
+      }
+    } catch (err) {
+      console.error('Error fetching data from Supabase:', err);
+    } finally {
+      setIsLoading(false);
     }
-
-    // 2. Fetch Sales History (Last 12 Months for dashboard, All for history)
-    // For simplicity in this demo, fetching all. In prod, use pagination.
-    const { data: saleData } = await supabase
-        .from('sales')
-        .select(`
-            *,
-            sale_items (*)
-        `)
-        .order('timestamp', { ascending: false });
-
-    if (saleData) {
-        const mappedSales: SaleRecord[] = saleData.map((s: any) => ({
-            id: s.id,
-            customerName: s.customer_name,
-            customerPhone: s.customer_phone,
-            date: s.date,
-            totalAmount: s.total_amount,
-            paidAmount: s.paid_amount,
-            dueAmount: s.due_amount,
-            commitmentDate: s.commitment_date,
-            timestamp: s.timestamp,
-            items: s.sale_items.map((i: any) => ({
-                productId: i.product_id,
-                productName: i.product_name,
-                category: i.category,
-                brand: i.brand,
-                quantity: i.quantity,
-                unitPrice: i.unit_price,
-                buyingPrice: i.buying_price,
-                total: i.total
-            }))
-        }));
-
-        setAllSales(mappedSales);
-        
-        // Filter for Recent (Current Month)
-        const now = new Date();
-        const currentMonthSales = mappedSales.filter(sale => {
-            const saleDate = new Date(sale.date);
-            return saleDate.getMonth() === now.getMonth() && saleDate.getFullYear() === now.getFullYear();
-        });
-        setRecentSales(currentMonthSales);
-
-        // Process Dashboard Stats
-        processDashboardStats(mappedSales);
-    }
-    setIsLoading(false);
   };
 
   useEffect(() => {
@@ -174,27 +213,56 @@ export const DataProvider = ({ children }: { children?: React.ReactNode }) => {
   };
 
   const addProduct = async (product: Product) => {
+    const cleanCategory = (product.category || '').trim();
+    const cleanBrand = (product.brand || '').trim();
+    const cleanModelName = (product.modelName || '').trim();
+
+    // Optimistically update lists so new options show up immediately
+    if (cleanCategory) {
+      setCategories(prev => prev.includes(cleanCategory) ? prev : [...prev, cleanCategory].sort((a, b) => a.localeCompare(b)));
+    }
+    if (cleanBrand) {
+      setBrands(prev => prev.includes(cleanBrand) ? prev : [...prev, cleanBrand].sort((a, b) => a.localeCompare(b)));
+    }
+    if (cleanModelName) {
+      setModels(prev => prev.includes(cleanModelName) ? prev : [...prev, cleanModelName].sort((a, b) => a.localeCompare(b)));
+    }
+
     await supabase.from('products').insert([{
-        category: product.category,
-        brand: product.brand,
-        model_name: product.modelName,
-        price: product.price,
-        quantity: product.quantity,
-        description: product.description
+        category: cleanCategory,
+        brand: cleanBrand,
+        model_name: cleanModelName,
+        price: Number(product.price) || 0,
+        quantity: Number(product.quantity) || 0,
+        description: product.description || ''
     }]);
-    fetchData(); // Refresh to get ID and ensure sync
+    await fetchData(); // Refresh to get ID and ensure sync
   };
 
   const updateProduct = async (product: Product) => {
+    const cleanCategory = (product.category || '').trim();
+    const cleanBrand = (product.brand || '').trim();
+    const cleanModelName = (product.modelName || '').trim();
+
+    if (cleanCategory) {
+      setCategories(prev => prev.includes(cleanCategory) ? prev : [...prev, cleanCategory].sort((a, b) => a.localeCompare(b)));
+    }
+    if (cleanBrand) {
+      setBrands(prev => prev.includes(cleanBrand) ? prev : [...prev, cleanBrand].sort((a, b) => a.localeCompare(b)));
+    }
+    if (cleanModelName) {
+      setModels(prev => prev.includes(cleanModelName) ? prev : [...prev, cleanModelName].sort((a, b) => a.localeCompare(b)));
+    }
+
     await supabase.from('products').update({
-        category: product.category,
-        brand: product.brand,
-        model_name: product.modelName,
-        price: product.price,
-        quantity: product.quantity,
-        description: product.description
+        category: cleanCategory,
+        brand: cleanBrand,
+        model_name: cleanModelName,
+        price: Number(product.price) || 0,
+        quantity: Number(product.quantity) || 0,
+        description: product.description || ''
     }).eq('id', product.id);
-    fetchData();
+    await fetchData();
   };
 
   const deleteProduct = async (id: string) => {

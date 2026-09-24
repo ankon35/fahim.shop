@@ -1,20 +1,31 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useData } from '../context/DataContext';
 import StatCard from '../components/StatCard';
-import { Package, AlertCircle, DollarSign, Filter, Layers } from 'lucide-react';
+import Pagination from '../components/Pagination';
+import { Package, AlertCircle, DollarSign, Filter, Layers, Search } from 'lucide-react';
 
 const Inventory = () => {
   const { products, categories, brands } = useData();
 
   // Filter State
+  const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [selectedBrand, setSelectedBrand] = useState('All');
   const [selectedStatus, setSelectedStatus] = useState('All');
+
+  // Pagination State
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(20);
 
   // Reset selected brand when category changes
   useEffect(() => {
     setSelectedBrand('All');
   }, [selectedCategory]);
+
+  // Reset to page 1 whenever any filter changes
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, selectedCategory, selectedBrand, selectedStatus]);
 
   // Calculate available brands based on selected category
   const availableBrands = useMemo(() => {
@@ -22,30 +33,55 @@ const Inventory = () => {
       return brands;
     }
     const categoryBrands = new Set<string>();
+    const selCatLower = selectedCategory.trim().toLowerCase();
     products.forEach(product => {
-      if (product.category === selectedCategory) {
-        categoryBrands.add(product.brand);
+      if ((product.category || '').trim().toLowerCase() === selCatLower) {
+        if (product.brand) categoryBrands.add(product.brand.trim());
       }
     });
-    return Array.from(categoryBrands).sort();
+    return Array.from(categoryBrands).sort((a, b) => a.localeCompare(b));
   }, [selectedCategory, products, brands]);
 
-  // Filter Logic
-  const filteredProducts = products.filter(product => {
-    const categoryMatch = selectedCategory === 'All' || product.category === selectedCategory;
-    const brandMatch = selectedBrand === 'All' || product.brand === selectedBrand;
-    
-    let statusMatch = true;
-    if (selectedStatus === 'Out of Stock') {
-      statusMatch = product.quantity === 0;
-    } else if (selectedStatus === 'Low Stock') {
-      statusMatch = product.quantity > 0 && product.quantity < 20;
-    } else if (selectedStatus === 'In Stock') {
-      statusMatch = product.quantity >= 20;
-    }
+  // Filter Logic with trimming and case-insensitive safety
+  const filteredProducts = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    const selCat = selectedCategory.trim().toLowerCase();
+    const selBrand = selectedBrand.trim().toLowerCase();
 
-    return categoryMatch && brandMatch && statusMatch;
-  });
+    return products.filter(product => {
+      const pCat = (product.category || '').trim().toLowerCase();
+      const pBrand = (product.brand || '').trim().toLowerCase();
+      const pModel = (product.modelName || '').trim().toLowerCase();
+
+      const searchMatch = !term || pModel.includes(term) || pBrand.includes(term) || pCat.includes(term);
+      const categoryMatch = selCat === 'all' || pCat === selCat;
+      const brandMatch = selBrand === 'all' || pBrand === selBrand;
+      
+      let statusMatch = true;
+      if (selectedStatus === 'Out of Stock') {
+        statusMatch = product.quantity === 0;
+      } else if (selectedStatus === 'Low Stock') {
+        statusMatch = product.quantity > 0 && product.quantity < 20;
+      } else if (selectedStatus === 'In Stock') {
+        statusMatch = product.quantity >= 20;
+      }
+
+      return searchMatch && categoryMatch && brandMatch && statusMatch;
+    });
+  }, [products, searchTerm, selectedCategory, selectedBrand, selectedStatus]);
+
+  // Total Pages and Paginated Slice
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / itemsPerPage));
+
+  const paginatedProducts = useMemo(() => {
+    const start = (currentPage - 1) * itemsPerPage;
+    return filteredProducts.slice(start, start + itemsPerPage);
+  }, [filteredProducts, currentPage, itemsPerPage]);
+
+  const handlePageChange = (page: number) => {
+    setCurrentPage(page);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   // Metrics based on filtered data
   const totalItems = filteredProducts.reduce((acc, curr) => acc + curr.quantity, 0);
@@ -67,7 +103,19 @@ const Inventory = () => {
         </div>
 
         {/* Filters */}
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+          {/* Search Box */}
+          <div className="relative flex-1 md:w-56">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
+            <input
+              type="text"
+              placeholder="Search inventory..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-gray-200 rounded-lg focus:outline-none focus:border-blue-500 text-gray-800 placeholder-gray-400 shadow-sm"
+            />
+          </div>
+
           {/* Category Filter */}
           <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-lg border border-gray-200 shadow-sm">
             <Filter size={16} className="text-gray-500" />
@@ -76,7 +124,7 @@ const Inventory = () => {
               onChange={(e) => setSelectedCategory(e.target.value)}
               className="text-sm bg-transparent border-none focus:ring-0 text-gray-700 font-medium cursor-pointer focus:outline-none"
             >
-              <option value="All">All Categories</option>
+              <option value="All">All Categories ({categories.length})</option>
               {categories.map(cat => (
                 <option key={cat} value={cat}>{cat}</option>
               ))}
@@ -146,8 +194,8 @@ const Inventory = () => {
       <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
         <div className="px-6 py-4 border-b border-gray-100 flex justify-between items-center">
           <h3 className="font-semibold text-gray-800">Inventory Status</h3>
-          <span className="text-xs text-gray-500 font-medium bg-gray-50 px-2 py-1 rounded-md">
-            Showing {filteredProducts.length} items
+          <span className="text-xs text-gray-500 font-medium bg-gray-50 px-2 py-1 rounded-md border border-gray-100">
+            {filteredProducts.length} items found
           </span>
         </div>
         <div className="overflow-x-auto">
@@ -163,7 +211,7 @@ const Inventory = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {filteredProducts.map((product) => {
+              {paginatedProducts.map((product) => {
                 const status = getStockStatus(product.quantity);
                 const itemTotalValue = product.price * product.quantity;
                 return (
@@ -197,6 +245,26 @@ const Inventory = () => {
             </tbody>
           </table>
         </div>
+
+        {/* Page navigation one, two, three... */}
+        {filteredProducts.length > 0 && (
+          <div className="border-t border-gray-100 px-4 py-2 bg-gray-50/50">
+            <Pagination
+              currentPage={currentPage}
+              totalPages={totalPages}
+              totalItems={filteredProducts.length}
+              itemsPerPage={itemsPerPage}
+              onPageChange={handlePageChange}
+              onItemsPerPageChange={(size) => {
+                setItemsPerPage(size);
+                setCurrentPage(1);
+              }}
+              pageSizeOptions={[15, 20, 50, 100]}
+              itemLabel="inventory items"
+            />
+          </div>
+        )}
+
         {filteredProducts.length === 0 && (
           <div className="text-center py-12 text-gray-500">
             <Package className="mx-auto h-12 w-12 text-gray-300 mb-3" />
