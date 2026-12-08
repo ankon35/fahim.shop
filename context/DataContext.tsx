@@ -2,10 +2,21 @@ import React, { createContext, useState, useContext, useEffect } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { Product, SalesMetric, SaleRecord, MONTHS, SaleItem } from '../types';
 
+export interface MutationResult {
+  success: boolean;
+  error?: string;
+  existingProduct?: Product;
+}
+
+const normalizeText = (value?: string) => (value || '').trim().replace(/\s+/g, ' ');
+
+export const getProductKey = (category?: string, brand?: string, modelName?: string) =>
+  `${normalizeText(category).toLowerCase()}||${normalizeText(brand).toLowerCase()}||${normalizeText(modelName).toLowerCase()}`;
+
 interface DataContextType {
   products: Product[];
-  addProduct: (product: Product) => Promise<void>;
-  updateProduct: (product: Product) => Promise<void>;
+  addProduct: (product: Product) => Promise<MutationResult>;
+  updateProduct: (product: Product) => Promise<MutationResult>;
   deleteProduct: (id: string) => Promise<void>;
   
   salesData: SalesMetric[];
@@ -56,20 +67,26 @@ export const DataProvider = ({ children }: { children?: React.ReactNode }) => {
     setIsLoading(true);
     
     try {
-      // 1. Fetch Products in chunks of 1000 to overcome PostgREST default limit
+      // 1. Fetch Products in chunks of 1000 with deterministic ordering (category + id)
       let allProdData: any[] = [];
       let prodFrom = 0;
       const batchSize = 1000;
       let hasMoreProds = true;
+      let prodFetchError = false;
 
       while (hasMoreProds) {
         const { data, error } = await supabase
           .from('products')
           .select('*')
           .order('category', { ascending: true })
+          .order('id', { ascending: true })
           .range(prodFrom, prodFrom + batchSize - 1);
 
-        if (error || !data || data.length === 0) {
+        if (error) {
+          prodFetchError = true;
+          break;
+        }
+        if (!data || data.length === 0) {
           break;
         }
         allProdData = allProdData.concat(data);
@@ -80,13 +97,20 @@ export const DataProvider = ({ children }: { children?: React.ReactNode }) => {
         }
       }
       
-      if (allProdData.length > 0) {
-          // Map snake_case to camelCase and trim strings for consistency
-          const mappedProducts: Product[] = allProdData.map((p: any) => ({
+      if (!prodFetchError) {
+          // Deduplicate by id in case of concurrent writes during batching
+          const uniqueProdMap = new Map<string, any>();
+          allProdData.forEach((p: any) => {
+            if (p && p.id && !uniqueProdMap.has(p.id)) {
+              uniqueProdMap.set(p.id, p);
+            }
+          });
+
+          const mappedProducts: Product[] = Array.from(uniqueProdMap.values()).map((p: any) => ({
               id: p.id,
-              category: (p.category || '').trim(),
-              brand: (p.brand || '').trim(),
-              modelName: (p.model_name || '').trim(),
+              category: normalizeText(p.category),
+              brand: normalizeText(p.brand),
+              modelName: normalizeText(p.model_name),
               price: Number(p.price) || 0,
               quantity: Number(p.quantity) || 0,
               description: p.description || ''
@@ -107,10 +131,11 @@ export const DataProvider = ({ children }: { children?: React.ReactNode }) => {
           setModels(Array.from(mods).sort((a, b) => a.localeCompare(b)));
       }
 
-      // 2. Fetch Sales History with batching
+      // 2. Fetch Sales History with batching and deterministic ordering
       let allSaleData: any[] = [];
       let saleFrom = 0;
       let hasMoreSales = true;
+      let saleFetchError = false;
 
       while (hasMoreSales) {
         const { data, error } = await supabase
@@ -120,9 +145,14 @@ export const DataProvider = ({ children }: { children?: React.ReactNode }) => {
               sale_items (*)
           `)
           .order('timestamp', { ascending: false })
+          .order('id', { ascending: true })
           .range(saleFrom, saleFrom + batchSize - 1);
 
-        if (error || !data || data.length === 0) {
+        if (error) {
+          saleFetchError = true;
+          break;
+        }
+        if (!data || data.length === 0) {
           break;
         }
         allSaleData = allSaleData.concat(data);
@@ -133,8 +163,15 @@ export const DataProvider = ({ children }: { children?: React.ReactNode }) => {
         }
       }
 
-      if (allSaleData.length > 0) {
-          const mappedSales: SaleRecord[] = allSaleData.map((s: any) => ({
+      if (!saleFetchError) {
+          const uniqueSaleMap = new Map<string, any>();
+          allSaleData.forEach((s: any) => {
+            if (s && s.id && !uniqueSaleMap.has(s.id)) {
+              uniqueSaleMap.set(s.id, s);
+            }
+          });
+
+          const mappedSales: SaleRecord[] = Array.from(uniqueSaleMap.values()).map((s: any) => ({
               id: s.id,
               customerName: s.customer_name,
               customerPhone: s.customer_phone,
@@ -147,8 +184,8 @@ export const DataProvider = ({ children }: { children?: React.ReactNode }) => {
               items: (s.sale_items || []).map((i: any) => ({
                   productId: i.product_id,
                   productName: i.product_name,
-                  category: (i.category || '').trim(),
-                  brand: (i.brand || '').trim(),
+                  category: normalizeText(i.category),
+                  brand: normalizeText(i.brand),
                   quantity: i.quantity,
                   unitPrice: i.unit_price,
                   buyingPrice: i.buying_price,
@@ -212,23 +249,67 @@ export const DataProvider = ({ children }: { children?: React.ReactNode }) => {
       setSalesData(Object.values(metrics));
   };
 
-  const addProduct = async (product: Product) => {
-    const cleanCategory = (product.category || '').trim();
-    const cleanBrand = (product.brand || '').trim();
-    const cleanModelName = (product.modelName || '').trim();
+  const findExistingProduct = (category: string, brand: string, modelName: string, excludeId?: string): Product | undefined => {
+    const targetKey = getProductKey(category, brand, modelName);
+    const matches = products.filter(
+      p => p.id !== excludeId && getProductKey(p.category, p.brand, p.modelName) === targetKey
+    );
+    if (matches.length === 0) return undefined;
+    // Prefer an in-stock record if legacy duplicates exist
+    return matches.find(m => m.quantity > 0) || matches[0];
+  };
 
-    // Optimistically update lists so new options show up immediately
-    if (cleanCategory) {
-      setCategories(prev => prev.includes(cleanCategory) ? prev : [...prev, cleanCategory].sort((a, b) => a.localeCompare(b)));
-    }
-    if (cleanBrand) {
-      setBrands(prev => prev.includes(cleanBrand) ? prev : [...prev, cleanBrand].sort((a, b) => a.localeCompare(b)));
-    }
-    if (cleanModelName) {
-      setModels(prev => prev.includes(cleanModelName) ? prev : [...prev, cleanModelName].sort((a, b) => a.localeCompare(b)));
+  const addProduct = async (product: Product): Promise<MutationResult> => {
+    const cleanCategory = normalizeText(product.category);
+    const cleanBrand = normalizeText(product.brand);
+    const cleanModelName = normalizeText(product.modelName);
+
+    if (!cleanCategory || !cleanBrand || !cleanModelName) {
+      return { success: false, error: 'Category, Brand, and Model Name are required.' };
     }
 
-    await supabase.from('products').insert([{
+    // 1. Check local state for duplicate
+    const localExisting = findExistingProduct(cleanCategory, cleanBrand, cleanModelName);
+    if (localExisting) {
+      return {
+        success: false,
+        error: `"${localExisting.brand} ${localExisting.modelName}" already exists in "${localExisting.category}".`,
+        existingProduct: localExisting
+      };
+    }
+
+    // 2. Double-check Supabase directly in case another session created it
+    const targetKey = getProductKey(cleanCategory, cleanBrand, cleanModelName);
+    const { data: remoteRows } = await supabase
+      .from('products')
+      .select('*')
+      .ilike('category', cleanCategory)
+      .ilike('brand', cleanBrand);
+
+    if (remoteRows && remoteRows.length > 0) {
+      const remoteMatch = remoteRows.find(
+        (r: any) => getProductKey(r.category, r.brand, r.model_name) === targetKey
+      );
+      if (remoteMatch) {
+        const mappedExisting: Product = {
+          id: remoteMatch.id,
+          category: normalizeText(remoteMatch.category),
+          brand: normalizeText(remoteMatch.brand),
+          modelName: normalizeText(remoteMatch.model_name),
+          price: Number(remoteMatch.price) || 0,
+          quantity: Number(remoteMatch.quantity) || 0,
+          description: remoteMatch.description || ''
+        };
+        await fetchData();
+        return {
+          success: false,
+          error: `"${mappedExisting.brand} ${mappedExisting.modelName}" already exists in "${mappedExisting.category}".`,
+          existingProduct: mappedExisting
+        };
+      }
+    }
+
+    const { error } = await supabase.from('products').insert([{
         category: cleanCategory,
         brand: cleanBrand,
         model_name: cleanModelName,
@@ -236,25 +317,44 @@ export const DataProvider = ({ children }: { children?: React.ReactNode }) => {
         quantity: Number(product.quantity) || 0,
         description: product.description || ''
     }]);
+
+    if (error) {
+      console.error('Error adding product:', error);
+      return { success: false, error: error.message || 'Failed to add product.' };
+    }
+
     await fetchData(); // Refresh to get ID and ensure sync
+    return { success: true };
   };
 
-  const updateProduct = async (product: Product) => {
-    const cleanCategory = (product.category || '').trim();
-    const cleanBrand = (product.brand || '').trim();
-    const cleanModelName = (product.modelName || '').trim();
+  const updateProduct = async (product: Product): Promise<MutationResult> => {
+    const cleanCategory = normalizeText(product.category);
+    const cleanBrand = normalizeText(product.brand);
+    const cleanModelName = normalizeText(product.modelName);
 
-    if (cleanCategory) {
-      setCategories(prev => prev.includes(cleanCategory) ? prev : [...prev, cleanCategory].sort((a, b) => a.localeCompare(b)));
-    }
-    if (cleanBrand) {
-      setBrands(prev => prev.includes(cleanBrand) ? prev : [...prev, cleanBrand].sort((a, b) => a.localeCompare(b)));
-    }
-    if (cleanModelName) {
-      setModels(prev => prev.includes(cleanModelName) ? prev : [...prev, cleanModelName].sort((a, b) => a.localeCompare(b)));
+    if (!cleanCategory || !cleanBrand || !cleanModelName) {
+      return { success: false, error: 'Category, Brand, and Model Name are required.' };
     }
 
-    await supabase.from('products').update({
+    const currentProduct = products.find(p => p.id === product.id);
+    const currentKey = currentProduct
+      ? getProductKey(currentProduct.category, currentProduct.brand, currentProduct.modelName)
+      : '';
+    const nextKey = getProductKey(cleanCategory, cleanBrand, cleanModelName);
+
+    // Only block if renaming/moving into an identity that already belongs to another product
+    if (nextKey !== currentKey) {
+      const conflicting = findExistingProduct(cleanCategory, cleanBrand, cleanModelName, product.id);
+      if (conflicting) {
+        return {
+          success: false,
+          error: `Another product "${conflicting.brand} ${conflicting.modelName}" already exists in "${conflicting.category}".`,
+          existingProduct: conflicting
+        };
+      }
+    }
+
+    const { error } = await supabase.from('products').update({
         category: cleanCategory,
         brand: cleanBrand,
         model_name: cleanModelName,
@@ -262,12 +362,23 @@ export const DataProvider = ({ children }: { children?: React.ReactNode }) => {
         quantity: Number(product.quantity) || 0,
         description: product.description || ''
     }).eq('id', product.id);
+
+    if (error) {
+      console.error('Error updating product:', error);
+      return { success: false, error: error.message || 'Failed to update product.' };
+    }
+
     await fetchData();
+    return { success: true };
   };
 
   const deleteProduct = async (id: string) => {
-    await supabase.from('products').delete().eq('id', id);
-    fetchData();
+    const { error } = await supabase.from('products').delete().eq('id', id);
+    if (error) {
+      console.error('Error deleting product:', error);
+      return;
+    }
+    await fetchData();
   };
 
   const getFilteredSalesData = (month: string) => {
@@ -316,7 +427,7 @@ export const DataProvider = ({ children }: { children?: React.ReactNode }) => {
         return false;
     }
 
-    fetchData(); // Refresh Inventory and Sales History
+    await fetchData(); // Refresh Inventory and Sales History
     return true;
   };
 
@@ -328,13 +439,18 @@ export const DataProvider = ({ children }: { children?: React.ReactNode }) => {
       const newPaid = (sale.paidAmount || 0) + paymentAmount;
       const newDue = Math.max(0, sale.totalAmount - newPaid);
 
-      await supabase.from('sales').update({
+      const { error } = await supabase.from('sales').update({
           paid_amount: newPaid,
           due_amount: newDue,
           commitment_date: newDue > 0 ? newCommitmentDate : null
       }).eq('id', saleId);
 
-      fetchData();
+      if (error) {
+        console.error('Error updating sale payment:', error);
+        return;
+      }
+
+      await fetchData();
   };
 
   const removeCategory = (cat: string) => setCategories(prev => prev.filter(c => c !== cat));

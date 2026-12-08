@@ -47,6 +47,7 @@ const SalesEntry = () => {
 
   // -- Cart State --
   const [cart, setCart] = useState<SaleItem[]>([]);
+  const [isSubmittingSale, setIsSubmittingSale] = useState(false);
 
   // -- Notification --
   const [notification, setNotification] = useState<{ type: 'success' | 'error', message: string } | null>(null);
@@ -92,11 +93,17 @@ const SalesEntry = () => {
   const filteredProducts = useMemo(() => {
     const selCatLower = filterCategory.trim().toLowerCase();
     const selBrandLower = filterBrand.trim().toLowerCase();
-    return products.filter(p => {
-      const catMatch = selCatLower === 'all' || (p.category || '').trim().toLowerCase() === selCatLower;
-      const brandMatch = selBrandLower === 'all' || (p.brand || '').trim().toLowerCase() === selBrandLower;
-      return catMatch && brandMatch;
-    });
+    return products
+      .filter(p => {
+        const catMatch = selCatLower === 'all' || (p.category || '').trim().toLowerCase() === selCatLower;
+        const brandMatch = selBrandLower === 'all' || (p.brand || '').trim().toLowerCase() === selBrandLower;
+        return catMatch && brandMatch;
+      })
+      .sort((a, b) => {
+        const aInStock = a.quantity > 0 ? 0 : 1;
+        const bInStock = b.quantity > 0 ? 0 : 1;
+        return aInStock - bInStock;
+      });
   }, [products, filterCategory, filterBrand]);
 
   // Reset dependent fields (Billing Tab)
@@ -241,7 +248,9 @@ const SalesEntry = () => {
     setCart(prev => prev.filter((_, i) => i !== index));
   };
 
-  const handleConfirmSale = () => {
+  const handleConfirmSale = async () => {
+    if (isSubmittingSale) return;
+
     // Validation
     const newErrors: typeof errors = {};
     let isValid = true;
@@ -281,38 +290,46 @@ const SalesEntry = () => {
         return;
     }
 
-    const success = recordSale({
-        customerName: customerName,
-        customerPhone: customerPhone,
-        date: saleDate,
-        items: cart.map(item => ({
-            productId: item.productId,
-            quantity: item.quantity,
-            unitPrice: item.unitPrice
-        })),
-        paidAmount: finalPaidAmount,
-        dueAmount: finalDueAmount,
-        commitmentDate: isDueEnabled && finalDueAmount > 0 ? commitmentDate : undefined
-    });
+    setIsSubmittingSale(true);
+    try {
+      const success = await recordSale({
+          customerName: customerName,
+          customerPhone: customerPhone,
+          date: saleDate,
+          items: cart.map(item => ({
+              productId: item.productId,
+              quantity: item.quantity,
+              unitPrice: item.unitPrice
+          })),
+          paidAmount: finalPaidAmount,
+          dueAmount: finalDueAmount,
+          commitmentDate: isDueEnabled && finalDueAmount > 0 ? commitmentDate : undefined
+      });
 
-    if (success) {
-        showNotification('success', 'Transaction completed successfully!');
-        // Reset All
-        setCart([]);
-        setCustomerName('');
-        setCustomerPhone('');
-        setSaleDate(getLocalToday()); // Reset to today
-        setFilterCategory('All');
-        setFilterBrand('All');
-        setSelectedProductId('');
-        setQuantity(1);
-        setSalePrice('');
-        setErrors({});
-        setIsDueEnabled(false);
-        setPaidAmountInput('');
-        setCommitmentDate('');
-    } else {
-        showNotification('error', 'Failed to record transaction.');
+      if (success) {
+          showNotification('success', 'Transaction completed successfully!');
+          // Reset All
+          setCart([]);
+          setCustomerName('');
+          setCustomerPhone('');
+          setSaleDate(getLocalToday()); // Reset to today
+          setFilterCategory('All');
+          setFilterBrand('All');
+          setSelectedProductId('');
+          setQuantity(1);
+          setSalePrice('');
+          setErrors({});
+          setIsDueEnabled(false);
+          setPaidAmountInput('');
+          setCommitmentDate('');
+      } else {
+          showNotification('error', 'Failed to record transaction.');
+      }
+    } catch (err) {
+      console.error(err);
+      showNotification('error', 'Failed to record transaction.');
+    } finally {
+      setIsSubmittingSale(false);
     }
   };
 
@@ -359,10 +376,10 @@ const SalesEntry = () => {
   // Group Recent Sales by Date for Sidebar
   const groupedRecentSales = useMemo(() => {
     const groups: Record<string, SaleRecord[]> = {};
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getLocalToday();
     const yesterday = new Date();
     yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayStr = yesterday.toISOString().split('T')[0];
+    const yesterdayStr = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
 
     recentSales.forEach(sale => {
       let label = sale.date;
@@ -852,10 +869,10 @@ const SalesEntry = () => {
                     <div className="mt-6 flex justify-end">
                         <button
                             onClick={handleConfirmSale}
-                            disabled={cart.length === 0}
+                            disabled={cart.length === 0 || isSubmittingSale}
                             className="bg-green-600 hover:bg-green-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white px-8 py-3 rounded-lg font-bold text-sm shadow-lg shadow-green-500/20 flex items-center gap-2 transition-all transform active:scale-95"
                         >
-                            <CheckCircle size={18} /> Confirm Sale
+                            <CheckCircle size={18} /> {isSubmittingSale ? 'Processing...' : 'Confirm Sale'}
                         </button>
                     </div>
                 </div>

@@ -1,8 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { useData } from '../context/DataContext';
+import { useData, getProductKey } from '../context/DataContext';
 import { Product } from '../types';
 import Pagination from '../components/Pagination';
-import { Plus, Search, Filter, Tag, DollarSign, Box, Layers, Smartphone, ChevronDown, Trash2, CheckCircle, AlertTriangle } from 'lucide-react';
+import { Plus, Search, Filter, Tag, DollarSign, Box, Layers, Smartphone, ChevronDown, Trash2, CheckCircle, AlertTriangle, AlertCircle } from 'lucide-react';
 
 // Custom Dropdown Component with Delete capability
 const CustomDropdown = ({ 
@@ -118,11 +118,35 @@ const Products = () => {
   });
 
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string>('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // UI State for toggling "Add New" inputs
   const [isCustomCategory, setIsCustomCategory] = useState(false);
   const [isCustomBrand, setIsCustomBrand] = useState(false);
   const [isCustomModel, setIsCustomModel] = useState(false);
+
+  // Detect duplicate product for current form inputs
+  const duplicateMatch = useMemo(() => {
+    const cat = (formData.category || '').trim();
+    const br = (formData.brand || '').trim();
+    const mod = (formData.modelName || '').trim();
+    if (!cat || !br || !mod) return undefined;
+
+    const targetKey = getProductKey(cat, br, mod);
+    if (editingId) {
+      const current = products.find(p => p.id === editingId);
+      if (current && getProductKey(current.category, current.brand, current.modelName) === targetKey) {
+        return undefined;
+      }
+    }
+
+    const matches = products.filter(
+      p => p.id !== editingId && getProductKey(p.category, p.brand, p.modelName) === targetKey
+    );
+    if (matches.length === 0) return undefined;
+    return matches.find(m => m.quantity > 0) || matches[0];
+  }, [formData.category, formData.brand, formData.modelName, editingId, products]);
 
   // Derived options for the form
   const formBrands = useMemo(() => {
@@ -180,6 +204,7 @@ const Products = () => {
   };
 
   const openModal = (product?: Product) => {
+    setFormError('');
     if (product) {
         setEditingId(product.id);
         setFormData({
@@ -212,19 +237,57 @@ const Products = () => {
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
+    setFormError('');
     setFormData(prev => ({
       ...prev,
       [name]: name === 'price' || name === 'quantity' ? Number(value) : value
     }));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleAddStockToExisting = async () => {
+    if (!duplicateMatch || isSubmitting) return;
+    const addedQty = Math.max(0, Number(formData.quantity) || 0);
+    const enteredPrice = Number(formData.price) || 0;
+    const updatedProduct: Product = {
+      ...duplicateMatch,
+      quantity: duplicateMatch.quantity + addedQty,
+      price: enteredPrice > 0 ? enteredPrice : duplicateMatch.price
+    };
+
+    setIsSubmitting(true);
+    setFormError('');
+    const result = await updateProduct(updatedProduct);
+    setIsSubmitting(false);
+
+    if (result.success) {
+      setIsModalOpen(false);
+      showToast(`Added ${addedQty} stock to existing "${duplicateMatch.modelName}" (Total: ${updatedProduct.quantity})!`);
+    } else {
+      setFormError(result.error || 'Failed to update existing product.');
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
+
     const cat = (formData.category || '').trim();
     const br = (formData.brand || '').trim();
     const mod = (formData.modelName || '').trim();
 
-    if (mod && formData.price !== undefined && cat && br) {
+    if (!cat || !br || !mod) {
+      setFormError('Category, Brand, and Model Name are required.');
+      return;
+    }
+
+    if (duplicateMatch) {
+      setFormError(`"${duplicateMatch.brand} ${duplicateMatch.modelName}" already exists in "${duplicateMatch.category}". Duplicate products are not allowed.`);
+      return;
+    }
+
+    if (formData.price !== undefined) {
+      setIsSubmitting(true);
+      setFormError('');
       if (editingId) {
           const updatedProduct: Product = {
             id: editingId,
@@ -235,8 +298,14 @@ const Products = () => {
             quantity: Number(formData.quantity) || 0,
             description: ''
           };
-          updateProduct(updatedProduct);
-          showToast('Product updated successfully!');
+          const result = await updateProduct(updatedProduct);
+          setIsSubmitting(false);
+          if (result.success) {
+            setIsModalOpen(false);
+            showToast('Product updated successfully!');
+          } else {
+            setFormError(result.error || 'Failed to update product.');
+          }
       } else {
           const product: Product = {
             id: Date.now().toString(),
@@ -247,10 +316,15 @@ const Products = () => {
             quantity: Number(formData.quantity) || 0,
             description: ''
           };
-          addProduct(product);
-          showToast(`Product added successfully under "${cat}"!`);
+          const result = await addProduct(product);
+          setIsSubmitting(false);
+          if (result.success) {
+            setIsModalOpen(false);
+            showToast(`Product added successfully under "${cat}"!`);
+          } else {
+            setFormError(result.error || 'Failed to add product.');
+          }
       }
-      setIsModalOpen(false);
     }
   };
 
@@ -258,16 +332,22 @@ const Products = () => {
     const term = searchTerm.trim().toLowerCase();
     const selCat = selectedCategory.trim().toLowerCase();
 
-    return products.filter(product => {
-      const pCat = (product.category || '').trim().toLowerCase();
-      const pBrand = (product.brand || '').trim().toLowerCase();
-      const pModel = (product.modelName || '').trim().toLowerCase();
+    return products
+      .filter(product => {
+        const pCat = (product.category || '').trim().toLowerCase();
+        const pBrand = (product.brand || '').trim().toLowerCase();
+        const pModel = (product.modelName || '').trim().toLowerCase();
 
-      const matchesSearch = !term || pModel.includes(term) || pBrand.includes(term) || pCat.includes(term);
-      const matchesCategory = selCat === 'all' || pCat === selCat;
+        const matchesSearch = !term || pModel.includes(term) || pBrand.includes(term) || pCat.includes(term);
+        const matchesCategory = selCat === 'all' || pCat === selCat;
 
-      return matchesSearch && matchesCategory;
-    });
+        return matchesSearch && matchesCategory;
+      })
+      .sort((a, b) => {
+        const aInStock = a.quantity > 0 ? 0 : 1;
+        const bInStock = b.quantity > 0 ? 0 : 1;
+        return aInStock - bInStock;
+      });
   }, [products, searchTerm, selectedCategory]);
 
   // Pagination State
@@ -613,19 +693,62 @@ const Products = () => {
                 </div>
               </div>
 
+              {/* Duplicate Product Warning & Quick Actions */}
+              {duplicateMatch && (
+                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-lg text-sm space-y-2.5">
+                  <div className="flex items-start gap-2 text-amber-800">
+                    <AlertTriangle size={18} className="shrink-0 mt-0.5 text-amber-600" />
+                    <div>
+                      <p className="font-semibold">Product already exists</p>
+                      <p className="text-xs text-amber-700 mt-0.5">
+                        <span className="font-medium">{duplicateMatch.brand} {duplicateMatch.modelName}</span> ({duplicateMatch.category}) is already in your catalog with Stock: <span className="font-bold">{duplicateMatch.quantity}</span> and Price: <span className="font-bold">৳{duplicateMatch.price.toLocaleString()}</span>.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openModal(duplicateMatch)}
+                      className="px-3 py-1.5 bg-white border border-amber-300 text-amber-800 hover:bg-amber-100 rounded-md text-xs font-semibold transition-colors"
+                    >
+                      Edit Existing Product
+                    </button>
+                    {!editingId && (Number(formData.quantity) || 0) > 0 && (
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={handleAddStockToExisting}
+                        className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:bg-amber-400 text-white rounded-md text-xs font-semibold transition-colors"
+                      >
+                        {isSubmitting ? 'Updating...' : `Add +${Number(formData.quantity)} Stock to Existing`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {formError && !duplicateMatch && (
+                <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg flex items-center gap-2">
+                  <AlertCircle size={16} className="shrink-0" />
+                  <span>{formError}</span>
+                </div>
+              )}
+
               <div className="pt-4 flex gap-3">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="flex-1 px-4 py-2 text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg font-medium transition-colors"
+                  disabled={isSubmitting}
+                  className="flex-1 px-4 py-2 text-gray-700 bg-gray-100 hover:bg-gray-200 disabled:opacity-50 rounded-lg font-medium transition-colors"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 px-4 py-2 text-white bg-blue-600 hover:bg-blue-700 rounded-lg font-medium transition-colors shadow-lg shadow-blue-500/30"
+                  disabled={isSubmitting || Boolean(duplicateMatch)}
+                  className="flex-1 px-4 py-2 text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 disabled:cursor-not-allowed rounded-lg font-medium transition-colors shadow-lg shadow-blue-500/30"
                 >
-                  {editingId ? 'Save Changes' : 'Add Product'}
+                  {isSubmitting ? 'Saving...' : (editingId ? 'Save Changes' : 'Add Product')}
                 </button>
               </div>
             </form>

@@ -48,26 +48,32 @@ const Inventory = () => {
     const selCat = selectedCategory.trim().toLowerCase();
     const selBrand = selectedBrand.trim().toLowerCase();
 
-    return products.filter(product => {
-      const pCat = (product.category || '').trim().toLowerCase();
-      const pBrand = (product.brand || '').trim().toLowerCase();
-      const pModel = (product.modelName || '').trim().toLowerCase();
+    return products
+      .filter(product => {
+        const pCat = (product.category || '').trim().toLowerCase();
+        const pBrand = (product.brand || '').trim().toLowerCase();
+        const pModel = (product.modelName || '').trim().toLowerCase();
 
-      const searchMatch = !term || pModel.includes(term) || pBrand.includes(term) || pCat.includes(term);
-      const categoryMatch = selCat === 'all' || pCat === selCat;
-      const brandMatch = selBrand === 'all' || pBrand === selBrand;
-      
-      let statusMatch = true;
-      if (selectedStatus === 'Out of Stock') {
-        statusMatch = product.quantity === 0;
-      } else if (selectedStatus === 'Low Stock') {
-        statusMatch = product.quantity > 0 && product.quantity < 20;
-      } else if (selectedStatus === 'In Stock') {
-        statusMatch = product.quantity >= 20;
-      }
+        const searchMatch = !term || pModel.includes(term) || pBrand.includes(term) || pCat.includes(term);
+        const categoryMatch = selCat === 'all' || pCat === selCat;
+        const brandMatch = selBrand === 'all' || pBrand === selBrand;
+        
+        let statusMatch = true;
+        if (selectedStatus === 'Out of Stock') {
+          statusMatch = product.quantity === 0;
+        } else if (selectedStatus === 'Low Stock') {
+          statusMatch = product.quantity > 0 && product.quantity < 20;
+        } else if (selectedStatus === 'In Stock') {
+          statusMatch = product.quantity >= 20;
+        }
 
-      return searchMatch && categoryMatch && brandMatch && statusMatch;
-    });
+        return searchMatch && categoryMatch && brandMatch && statusMatch;
+      })
+      .sort((a, b) => {
+        const aInStock = a.quantity > 0 ? 0 : 1;
+        const bInStock = b.quantity > 0 ? 0 : 1;
+        return aInStock - bInStock;
+      });
   }, [products, searchTerm, selectedCategory, selectedBrand, selectedStatus]);
 
   // Total Pages and Paginated Slice
