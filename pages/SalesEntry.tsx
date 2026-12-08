@@ -259,12 +259,13 @@ const SalesEntry = () => {
         newErrors.customerName = "Customer Name is required.";
         isValid = false;
     }
+
+    if (!customerPhone.trim()) {
+        newErrors.customerPhone = "Phone number is required.";
+        isValid = false;
+    }
     
     if (isDueEnabled) {
-        if (!customerPhone.trim()) {
-            newErrors.customerPhone = "Phone number is required for due.";
-            isValid = false;
-        }
 
         if (paidAmountInput === '' || paidAmountInput < 0) {
             newErrors.paidAmount = "Enter a valid paid amount";
@@ -619,7 +620,7 @@ const SalesEntry = () => {
                           </div>
                           <div>
                             <label className="block text-sm font-medium text-gray-700 mb-1">
-                                Phone Number {isDueEnabled && <span className="text-red-500">*</span>}
+                                Phone Number <span className="text-red-500">*</span>
                             </label>
                             <div className="relative">
                                 <Phone className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" size={16} />
