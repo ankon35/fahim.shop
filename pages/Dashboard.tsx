@@ -1,406 +1,257 @@
 import React, { useState, useMemo } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  Sparkles,
+  Plus,
+  AlertCircle,
+  Store,
+  ArrowRight,
+  CreditCard,
+  ShoppingBag,
+  TrendingUp,
+  DollarSign,
+  Calendar,
+} from 'lucide-react';
 import { useData } from '../context/DataContext';
 import StatCard from '../components/StatCard';
-import { DollarSign, TrendingUp, CreditCard, Calendar, Package, ShoppingBag, BarChart3, List } from 'lucide-react';
-import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
-} from 'recharts';
+import { getRemainingDue } from '../types';
+import { formatCurrency, getLocalToday } from '../lib/storeConfig';
 
-const StockTooltip = ({ active, payload }: any) => {
-  if (active && payload && payload.length) {
-    const data = payload[0].payload;
-    return (
-      <div className="bg-white p-3.5 border border-gray-100 shadow-xl rounded-xl text-sm max-w-xs z-50">
-        <div className="font-bold text-gray-900 border-b border-gray-100 pb-1.5 mb-2 flex items-center justify-between gap-2">
-          <span>{data.name}</span>
-          <span className="text-xs font-normal text-blue-600 bg-blue-50 px-2 py-0.5 rounded">
-            {data.productCount} models
-          </span>
-        </div>
-        <div className="space-y-1.5">
-          <div className="flex justify-between items-center text-xs">
-            <span className="text-gray-500">In Stock:</span>
-            <span className="font-bold text-blue-600 text-sm">{data.totalUnits} units</span>
-          </div>
-          <div className="flex justify-between items-center text-xs">
-            <span className="text-gray-500">Total Value:</span>
-            <span className="font-semibold text-gray-800">৳{data.totalValue.toLocaleString()}</span>
-          </div>
-          {data.topBrands && data.topBrands.length > 0 && (
-            <div className="pt-2 border-t border-gray-100">
-              <span className="text-[11px] font-medium text-gray-400 block mb-1">Top Brands:</span>
-              <div className="flex flex-wrap gap-1">
-                {data.topBrands.map((b: any) => (
-                  <span key={b.name} className="text-[10px] bg-gray-100 text-gray-700 px-1.5 py-0.5 rounded">
-                    {b.name} ({b.qty})
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  }
-  return null;
-};
+type DatePreset = 'today' | 'all' | 'custom';
 
-// Helper to get local date string YYYY-MM-DD
-const getTodayString = () => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
+const Dashboard: React.FC = () => {
+  const { allSales } = useData();
+  const navigate = useNavigate();
 
-const Dashboard = () => {
-  const { allSales, products } = useData();
-  
-  // 1. Initialize with current date
-  const [selectedDate, setSelectedDate] = useState(getTodayString);
-  const [stockViewMode, setStockViewMode] = useState<'chart' | 'table'>('chart');
+  const today = getLocalToday();
+  const [preset, setPreset] = useState<DatePreset>('today');
+  const [customDate, setCustomDate] = useState<string>(today);
 
-  // Filter Sales based on selection
-  const dateSales = useMemo(() => {
-    return allSales.filter(sale => sale.date === selectedDate);
-  }, [allSales, selectedDate]);
+  const periodLabel = useMemo(() => {
+    if (preset === 'today') return 'Today';
+    if (preset === 'all') return 'All Time';
+    return customDate || today;
+  }, [preset, customDate, today]);
 
-  // Get Stats
-  const currentStats = useMemo(() => {
-      const stats = {
-          totalSales: 0,
-          totalProfit: 0,
-          revenue: 0
-      };
-      
-      dateSales.forEach(sale => {
-          // Total Items Sold (Qty)
-          const itemsQty = sale.items.reduce((acc, i) => acc + i.quantity, 0);
-          stats.totalSales += itemsQty;
-          
-          // Revenue (Paid Amount for sales on this day)
-          stats.revenue += (sale.paidAmount || 0);
+  const filteredSales = useMemo(() => {
+    if (preset === 'all') return allSales;
+    const startDate = preset === 'today' ? today : customDate || today;
+    const endDate = startDate;
+    return allSales.filter((sale) => sale.date >= startDate && sale.date <= endDate);
+  }, [allSales, preset, customDate, today]);
 
-          // Profit (Only for fully paid sales to keep it simple/safe)
-          if (!sale.dueAmount || sale.dueAmount <= 0) {
-               const cost = sale.items.reduce((acc, i) => acc + (i.buyingPrice * i.quantity), 0);
-               const saleProfit = sale.totalAmount - cost;
-               stats.totalProfit += saleProfit;
-          }
-      });
-      return stats;
-  }, [dateSales]);
-
-  // 1. Generate Daily Sales Breakdown (List of sold items)
-  const soldItemsBreakdown = useMemo(() => {
-      const itemsMap: Record<string, { name: string, brand: string, category: string, qty: number }> = {};
-      
-      dateSales.forEach(sale => {
-          sale.items.forEach(item => {
-              // Create a unique key for grouping (Product Name + Brand)
-              const key = `${item.productName}-${item.brand}`;
-              if (!itemsMap[key]) {
-                  itemsMap[key] = {
-                      name: item.productName,
-                      brand: item.brand,
-                      category: item.category,
-                      qty: 0
-                  };
-              }
-              itemsMap[key].qty += item.quantity;
-          });
-      });
-
-      // Sort by Quantity Descending
-      return Object.values(itemsMap).sort((a, b) => b.qty - a.qty);
-  }, [dateSales]);
-
-  // 2. Generate Category Stock Data (Clean Aggregation per Category)
-  const { categoryStockData, totalInventoryUnits, totalInventoryValue } = useMemo(() => {
-    const map = new Map<string, {
-      name: string;
-      totalUnits: number;
-      productCount: number;
-      totalValue: number;
-      brands: Record<string, number>;
-    }>();
-
+  const metrics = useMemo(() => {
     let totalUnits = 0;
-    let totalValue = 0;
+    let revenue = 0;
+    let totalDue = 0;
+    let dueCount = 0;
+    let costOfGoods = 0;
+    let totalProfit = 0;
 
-    products.forEach(p => {
-      const cat = (p.category || 'Uncategorized').trim() || 'Uncategorized';
-      const brand = (p.brand || 'Unknown').trim() || 'Unknown';
-      const qty = Number(p.quantity) || 0;
-      const price = Number(p.price) || 0;
+    filteredSales.forEach((sale) => {
+      const items = Array.isArray(sale.items) ? sale.items : [];
+      const units =
+        items.length > 0
+          ? items.reduce((acc, item) => acc + (Number(item.quantity) || 0), 0)
+          : 1;
+      totalUnits += units;
 
-      totalUnits += qty;
-      totalValue += (price * qty);
+      const paid = Number(sale.paidAmount) || 0;
+      revenue += paid;
 
-      const existing = map.get(cat) || {
-        name: cat,
-        totalUnits: 0,
-        productCount: 0,
-        totalValue: 0,
-        brands: {}
-      };
+      const due = getRemainingDue(sale);
+      if (due > 0) {
+        totalDue += due;
+        dueCount += 1;
+      }
 
-      existing.totalUnits += qty;
-      existing.productCount += 1;
-      existing.totalValue += (price * qty);
-      existing.brands[brand] = (existing.brands[brand] || 0) + qty;
-      map.set(cat, existing);
+      const cost = items.reduce(
+        (acc, item) => acc + (Number(item.buyingPrice) || 0) * (Number(item.quantity) || 0),
+        0
+      );
+      costOfGoods += cost;
+
+      if (due <= 0) {
+        totalProfit += sale.totalAmount - cost;
+      } else {
+        const marginRate =
+          sale.totalAmount > 0 ? (sale.totalAmount - cost) / sale.totalAmount : 0;
+        totalProfit += paid * marginRate;
+      }
     });
 
-    const data = Array.from(map.values())
-      .map(c => {
-        const sortedBrands = Object.entries(c.brands)
-          .map(([b, q]) => ({ name: b, qty: q }))
-          .sort((a, b) => b.qty - a.qty);
-        return {
-          name: c.name,
-          totalUnits: c.totalUnits,
-          productCount: c.productCount,
-          totalValue: c.totalValue,
-          topBrands: sortedBrands.slice(0, 4)
-        };
-      })
-      .sort((a, b) => b.totalUnits - a.totalUnits);
-
-    return { 
-      categoryStockData: data,
-      totalInventoryUnits: totalUnits,
-      totalInventoryValue: totalValue
+    return {
+      orderCount: filteredSales.length,
+      totalUnits,
+      revenue,
+      totalDue,
+      dueCount,
+      costOfGoods,
+      netProfit: Math.round(totalProfit),
     };
-  }, [products]);
-
-  // Helper to safely format currency
-  const formatCurrency = (val?: number) => val ? `৳${val.toLocaleString()}` : '৳0';
-
-  // Format date for display safe (avoid timezone shifts)
-  const dateDisplay = useMemo(() => {
-    if (!selectedDate) return '';
-    const [y, m, d] = selectedDate.split('-').map(Number);
-    const dateObj = new Date(y, m - 1, d);
-    return dateObj.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
-  }, [selectedDate]);
+  }, [filteredSales]);
 
   return (
-    <div className="space-y-6">
-      {/* Header & Filter */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+    <div className="space-y-4 sm:space-y-6">
+      {/* Header & Date Filter Bar */}
+      <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5">
         <div>
-          <h2 className="text-2xl font-bold text-gray-800">Dashboard Overview</h2>
-          <p className="text-gray-500 text-sm">
-             Performance metrics for {dateDisplay}
+          <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Dashboard</h1>
+          <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
+            Period: <span className="font-semibold text-gray-700">{periodLabel}</span>
           </p>
         </div>
-        
-        {/* Date Filter */}
-        <div className="relative">
-            <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-gray-500">
-               <Calendar size={16} />
-            </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPreset('today')}
+            className={`min-h-[40px] sm:min-h-[38px] px-3.5 rounded-xl text-xs sm:text-sm font-semibold border transition-all ${
+              preset === 'today'
+                ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
+            }`}
+          >
+            Today
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPreset('all')}
+            className={`min-h-[40px] sm:min-h-[38px] px-3.5 rounded-xl text-xs sm:text-sm font-semibold border transition-all ${
+              preset === 'all'
+                ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
+            }`}
+          >
+            All Time
+          </button>
+
+          <div className="relative">
+            <Calendar
+              size={15}
+              className={`absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${
+                preset === 'custom' ? 'text-blue-600' : 'text-gray-400'
+              }`}
+            />
             <input
               type="date"
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              className="appearance-none bg-white border border-gray-300 text-gray-700 py-2 pl-10 pr-4 rounded-lg leading-tight focus:outline-none focus:bg-white focus:border-blue-500 cursor-pointer shadow-sm font-medium"
+              value={customDate}
+              onChange={(e) => {
+                setCustomDate(e.target.value);
+                setPreset('custom');
+              }}
+              aria-label="Filter by custom date"
+              className={`min-h-[40px] sm:min-h-[38px] pl-9 pr-3 rounded-xl text-xs sm:text-sm font-medium border transition-all focus:outline-none cursor-pointer ${
+                preset === 'custom'
+                  ? 'border-blue-500 bg-blue-50 text-blue-800 ring-2 ring-blue-500/15'
+                  : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300'
+              }`}
             />
+          </div>
         </div>
       </div>
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {/* 1. Daily Revenue */}
-        <StatCard 
-          title="Daily Revenue" 
-          value={formatCurrency(currentStats.revenue)} 
-          icon={CreditCard} 
-          color="orange" 
-        />
-        
-        {/* 2. Total Profit */}
-        <StatCard 
-          title="Total Profit" 
-          value={formatCurrency(currentStats.totalProfit)} 
-          icon={TrendingUp} 
-          color="green" 
-        />
-        
-        {/* 3. Total Sales */}
-        <StatCard 
-          title="Total Sales" 
-          value={currentStats.totalSales + ' units'} 
-          icon={ShoppingBag} 
-          color="blue" 
-        />
-      </div>
-
-      {/* Charts Section */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        
-        {/* Left: Daily Sales Breakdown (Items List) */}
-        <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 flex flex-col h-[440px] overflow-hidden">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-semibold text-gray-800 flex items-center gap-2">
-              <DollarSign size={18} className="text-blue-600" />
-              Daily Sales Breakdown
-            </h3>
-            <span className="text-xs font-medium text-gray-500 bg-gray-100 px-2.5 py-1 rounded-full">
-              {soldItemsBreakdown.length} items sold
-            </span>
+      {/* Net Shop Profit Hero Banner */}
+      <div className="bg-gradient-to-br from-slate-900 via-blue-950 to-indigo-950 rounded-2xl p-5 sm:p-7 text-white shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="space-y-1.5">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+            <Sparkles size={14} />
+            <span>Total Net Shop Profit</span>
           </div>
-          
-          <div className="flex-1 overflow-y-auto pr-1">
-            {soldItemsBreakdown.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-gray-400">
-                <ShoppingBag size={32} className="mb-2 opacity-50" />
-                <p>No sales recorded for this date</p>
-              </div>
-            ) : (
-              <table className="w-full text-left text-sm">
-                  <thead className="bg-gray-50 text-gray-500 font-medium sticky top-0 z-10">
-                      <tr>
-                          <th className="px-3 py-2 bg-gray-50 rounded-tl-lg">Product</th>
-                          <th className="px-3 py-2 bg-gray-50">Brand</th>
-                          <th className="px-3 py-2 bg-gray-50">Category</th>
-                          <th className="px-3 py-2 bg-gray-50 text-right rounded-tr-lg">Qty</th>
-                      </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                      {soldItemsBreakdown.map((item, idx) => (
-                          <tr key={idx} className="hover:bg-gray-50 transition-colors">
-                              <td className="px-3 py-3 font-medium text-gray-800">{item.name}</td>
-                              <td className="px-3 py-3 text-gray-600">{item.brand}</td>
-                              <td className="px-3 py-3">
-                                  <span className="bg-blue-50 text-blue-600 px-2 py-0.5 rounded text-xs font-medium">
-                                      {item.category}
-                                  </span>
-                              </td>
-                              <td className="px-3 py-3 text-right font-bold text-gray-900">{item.qty}</td>
-                          </tr>
-                      ))}
-                  </tbody>
-              </table>
-            )}
+          <div className="text-2xl sm:text-3xl font-black tracking-tight">
+            {formatCurrency(metrics.netProfit)}
           </div>
+          <p className="text-xs sm:text-sm text-blue-100/80">
+            Cash Collected: <span className="font-semibold text-white">{formatCurrency(metrics.revenue)}</span>
+          </p>
         </div>
 
-        {/* Right: Category Stock Breakdown */}
-        <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 h-[440px] flex flex-col overflow-hidden">
-          <div className="flex items-center justify-between mb-3">
-            <div>
-              <h3 className="text-lg font-semibold text-gray-800 flex items-center gap-2">
-                <Package size={18} className="text-emerald-600" />
-                Current Stock Level (Category)
-              </h3>
-              <p className="text-xs text-gray-500 mt-0.5">
-                {categoryStockData.length} categories • {totalInventoryUnits.toLocaleString()} total units in stock
-              </p>
+        <Link
+          to="/sales?type=handcash"
+          className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm transition-all shadow-sm active:scale-[0.99] shrink-0"
+        >
+          <Plus size={18} />
+          <span>New Sale</span>
+        </Link>
+      </div>
+
+      {/* Conditional Outstanding Dues Alert */}
+      {metrics.totalDue > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-amber-800">
+            <AlertCircle size={20} className="text-amber-600 shrink-0" />
+            <p className="text-xs sm:text-sm font-medium">
+              <span className="font-bold">Outstanding Dues:</span>{' '}
+              {formatCurrency(metrics.totalDue)} ({metrics.dueCount}{' '}
+              {metrics.dueCount === 1 ? 'invoice' : 'invoices'})
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => navigate('/sales-history')}
+            className="min-h-[40px] sm:min-h-[36px] px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-bold transition-colors shrink-0"
+          >
+            View Dues
+          </button>
+        </div>
+      )}
+
+      {/* Shop Sales KPI Section */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-blue-50 text-blue-600 border border-blue-100">
+              <Store size={18} />
             </div>
-            
-            {/* View Mode Toggle */}
-            <div className="flex items-center bg-gray-100 p-1 rounded-lg border border-gray-200">
-              <button
-                type="button"
-                onClick={() => setStockViewMode('chart')}
-                className={`p-1.5 rounded-md transition-all ${
-                  stockViewMode === 'chart'
-                    ? 'bg-white text-blue-600 shadow-sm'
-                    : 'text-gray-500 hover:text-gray-700'
-                }`}
-                title="Bar Chart View"
-              >
-                <BarChart3 size={16} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setStockViewMode('table')}
-                className={`p-1.5 rounded-md transition-all ${
-                  stockViewMode === 'table'
-                    ? 'bg-white text-blue-600 shadow-sm'
-                    : 'text-gray-500 hover:text-gray-700'
-                }`}
-                title="Table View"
-              >
-                <List size={16} />
-              </button>
-            </div>
+            <h2 className="text-base sm:text-lg font-bold text-gray-900">Shop Sales</h2>
           </div>
 
-          <div className="flex-1 w-full min-h-0 relative">
-            {categoryStockData.length === 0 ? (
-               <div className="h-full flex items-center justify-center text-gray-400">
-                 No inventory data available
-               </div>
-            ) : stockViewMode === 'chart' ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart 
-                  data={categoryStockData} 
-                  margin={{ top: 15, right: 10, left: -20, bottom: 50 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f0" />
-                  <XAxis 
-                    dataKey="name" 
-                    axisLine={false} 
-                    tickLine={false} 
-                    tick={{ fill: '#64748B', fontSize: 11 }}
-                    interval={0}
-                    angle={-32}
-                    textAnchor="end"
-                    dy={5}
-                  />
-                  <YAxis 
-                    axisLine={false} 
-                    tickLine={false} 
-                    tick={{ fill: '#94A3B8', fontSize: 11 }} 
-                  />
-                  <Tooltip content={<StockTooltip />} cursor={{ fill: 'rgba(59, 130, 246, 0.05)' }} />
-                  <Bar 
-                    dataKey="totalUnits" 
-                    fill="#3B82F6" 
-                    radius={[6, 6, 0, 0]}
-                    name="In Stock Units"
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="h-full overflow-y-auto pr-1">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-gray-50 text-gray-500 font-medium sticky top-0 z-10">
-                    <tr>
-                      <th className="px-3 py-2 bg-gray-50 rounded-tl-lg">Category</th>
-                      <th className="px-3 py-2 bg-gray-50 text-center">Models</th>
-                      <th className="px-3 py-2 bg-gray-50 text-right">In Stock Units</th>
-                      <th className="px-3 py-2 bg-gray-50 text-right rounded-tr-lg">Total Value</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {categoryStockData.map((cat, idx) => (
-                      <tr key={idx} className="hover:bg-gray-50 transition-colors">
-                        <td className="px-3 py-2.5 font-medium text-gray-800">
-                          {cat.name}
-                        </td>
-                        <td className="px-3 py-2.5 text-center text-gray-600">
-                          <span className="bg-gray-100 text-gray-700 px-2 py-0.5 rounded text-xs">
-                            {cat.productCount}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-bold text-blue-600">
-                          {cat.totalUnits.toLocaleString()}
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-medium text-gray-800">
-                          ৳{cat.totalValue.toLocaleString()}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
+          <Link
+            to="/sales-history"
+            className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-blue-600 hover:text-blue-700"
+          >
+            <span>History</span>
+            <ArrowRight size={15} />
+          </Link>
         </div>
 
-      </div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+          <StatCard
+            title="Total Revenue"
+            value={formatCurrency(metrics.revenue)}
+            icon={CreditCard}
+            color="blue"
+            subtitle={`${metrics.orderCount} ${metrics.orderCount === 1 ? 'order' : 'orders'}`}
+          />
+
+          <StatCard
+            title="Cost of Goods"
+            value={formatCurrency(metrics.costOfGoods)}
+            icon={ShoppingBag}
+            color="orange"
+            subtitle="Wholesale cost"
+          />
+
+          <StatCard
+            title="Shop Sales Profit"
+            value={formatCurrency(metrics.netProfit)}
+            icon={TrendingUp}
+            color="green"
+            subtitle="Net sales profit"
+          />
+
+          <StatCard
+            title="Units Sold / Due"
+            value={`${metrics.totalUnits} Units`}
+            icon={DollarSign}
+            color={metrics.totalDue > 0 ? 'red' : 'purple'}
+            subtitle={metrics.totalDue > 0 ? `Due: ${formatCurrency(metrics.totalDue)}` : 'All settled'}
+            onClick={() => navigate('/sales-history')}
+          />
+        </div>
+      </section>
     </div>
   );
 };

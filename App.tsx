@@ -5,6 +5,7 @@ import Dashboard from './pages/Dashboard';
 import Products from './pages/Products';
 import Inventory from './pages/Inventory';
 import SalesEntry from './pages/SalesEntry';
+import SalesHistory from './pages/SalesHistory';
 import Profile from './pages/Profile';
 import Login from './pages/Login';
 import { DataProvider } from './context/DataContext';
@@ -30,7 +31,7 @@ const Layout = ({ children }: { children?: React.ReactNode }) => {
 
       <main className="flex-1 w-full h-screen overflow-y-auto relative">
         {/* Mobile Header */}
-        <div className="lg:hidden p-4 pb-2 sticky top-0 bg-gray-50 z-10 flex items-center justify-between">
+        <div className="no-print lg:hidden p-4 pb-2 sticky top-0 bg-gray-50 z-10 flex items-center justify-between">
            <div className="flex items-center gap-3">
              <button 
                onClick={() => setSidebarOpen(true)}
@@ -70,6 +71,7 @@ const AppContent = () => {
               element={isEmployee ? <Navigate to="/sales" replace /> : <Dashboard />} 
             />
             <Route path="/sales" element={<SalesEntry />} />
+            <Route path="/sales-history" element={<SalesHistory />} />
             <Route 
               path="/products" 
               element={isEmployee ? <Navigate to="/sales" replace /> : <Products />} 

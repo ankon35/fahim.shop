@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, ShoppingBag, Package, LogOut, FileText, User, X } from 'lucide-react';
+import { LayoutDashboard, ShoppingBag, Package, LogOut, FileText, History, User, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 interface SidebarProps {
@@ -29,7 +29,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     <>
       <div 
         className={`
-          fixed top-0 left-0 h-screen w-64 bg-white border-r border-gray-200 flex flex-col z-30
+          no-print fixed top-0 left-0 h-screen w-64 bg-white border-r border-gray-200 flex flex-col z-30
           transition-transform duration-300 ease-in-out
           ${isOpen ? 'translate-x-0' : '-translate-x-full'} 
           lg:translate-x-0 lg:static lg:h-screen lg:z-auto
@@ -70,6 +70,11 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
           <NavLink to="/sales" className={navClass} onClick={() => window.innerWidth < 1024 && onClose()}>
             <FileText size={20} />
             <span className="font-medium">Sales Entry</span>
+          </NavLink>
+
+          <NavLink to="/sales-history" className={navClass} onClick={() => window.innerWidth < 1024 && onClose()}>
+            <History size={20} />
+            <span className="font-medium">Sales History</span>
           </NavLink>
           
           {user?.role === 'admin' && (
