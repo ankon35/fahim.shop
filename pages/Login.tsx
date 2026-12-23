@@ -53,18 +53,6 @@ const Login = () => {
     }
   };
 
-  const setDemoCredentials = (demoRole: 'admin' | 'employee') => {
-    setRole(demoRole);
-    setError('');
-    if (demoRole === 'admin') {
-      setEmail('fahim@gmail.com');
-      setPassword('fahim321');
-    } else {
-      setEmail('hasakhj3@gmail.com');
-      setPassword('1122');
-    }
-  };
-
   return (
     <div className="min-h-screen bg-gray-100 flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden flex flex-col">
@@ -149,25 +137,6 @@ const Login = () => {
                    {isSubmitting ? 'Verifying...' : (role === 'employee' ? 'Login' : 'Login as Admin')}
                 </button>
 
-                <div className="pt-2 border-t border-gray-100 text-center">
-                    <p className="text-xs text-gray-500 mb-2 font-medium">Quick Demo Access:</p>
-                    <div className="flex gap-2">
-                        <button
-                            type="button"
-                            onClick={() => setDemoCredentials('admin')}
-                            className="flex-1 py-1.5 px-2 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg text-xs font-medium transition-colors border border-blue-200"
-                        >
-                            Fahim (Admin)
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setDemoCredentials('employee')}
-                            className="flex-1 py-1.5 px-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-medium transition-colors border border-gray-200"
-                        >
-                            Hasan (Employee)
-                        </button>
-                    </div>
-                </div>
             </form>
         </div>
       </div>
