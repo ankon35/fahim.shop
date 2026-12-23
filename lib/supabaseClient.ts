@@ -1,24 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 
-// Configuration for Supabase
-// Helper to safely get env vars or return fallback
-const getEnvVar = (key: string, fallback: string) => {
-  try {
-    if (typeof process !== 'undefined' && process.env && process.env[key]) {
-      return process.env[key];
-    }
-  } catch (e) {
-    // Ignore if process is undefined
-  }
-  return fallback;
-};
-
-// Use environment variables if available, otherwise use these values
-const SUPABASE_URL = getEnvVar('REACT_APP_SUPABASE_URL', 'https://qqoijujnfdyjozhggnvl.supabase.co');
-const SUPABASE_ANON_KEY = getEnvVar('REACT_APP_SUPABASE_ANON_KEY', 'sb_publishable_zdDqn--ME7tCeoKoNvFW2g_Oft9bYa8');
-
-if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
-    console.warn('Supabase credentials are missing or empty.');
-}
+// Vite replaces these exact expressions at build time (see `define` in vite.config.ts).
+// They must be written out in full: a dynamic lookup such as process.env[key] is not replaced.
+const SUPABASE_URL = process.env.REACT_APP_SUPABASE_URL as string;
+const SUPABASE_ANON_KEY = process.env.REACT_APP_SUPABASE_ANON_KEY as string;
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
